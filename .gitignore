@@ -1,0 +1,114 @@
+# Python virtual environments and caches
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+*.egg-info/
+
+# Environment files, credentials, and local secrets
+.env
+.env.*
+.envrc
+.secrets/
+secrets/
+credentials/
+.aws/
+.azure/
+.gcloud/
+.ssh/
+.netrc
+_netrc
+.pypirc
+credentials.json
+credentials.yaml
+credentials.yml
+secrets.json
+secrets.toml
+secrets.yaml
+secrets.yml
+api_key
+api_keys.*
+service-account*.json
+service_account*.json
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.jks
+id_rsa*
+id_ed25519*
+.streamlit/secrets.toml
+
+# Local datasets and archives; public aggregate exports belong outside data/
+/data/
+/raw_data/
+/intermediate_data/
+zippto_night_owl_v*/
+*.zip
+
+# Local databases and their auxiliary files
+*.duckdb
+*.duckdb.*
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.mdb
+*.accdb
+
+# Temporary files, logs, and notebook checkpoints
+tmp/
+temp/
+logs/
+*.tmp
+*.temp
+*.log
+*.bak
+*.swp
+*.swo
+*~
+.ipynb_checkpoints/
+
+# Local IDE and assistant configuration
+.vscode/
+.idea/
+.vs/
+.codex/
+.agents/
+*.code-workspace
+
+# Tableau extracts and workbooks
+*.hyper
+*.tde
+*.twb
+*.twbx
+/tableau/private/
+/tableau/drafts/
+
+# Operating system files
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Local development notes
+/LOCAL_NOTES.md
+/DEV_NOTES.md
+/dev-notes/
+/notes/private/
+*.local.md
+
+# Source code, SQL, reviewed notebooks, public aggregate exports outside data/,
+# and final reports are intentionally not excluded by file type.
