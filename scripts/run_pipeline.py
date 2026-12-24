@@ -1,4 +1,4 @@
-"""Load, standardise, deduplicate and classify events in one validated transaction."""
+"""Build and validate raw, staging and analytics relations in one transaction."""
 
 from collections import Counter, defaultdict
 from contextlib import suppress
@@ -12,12 +12,19 @@ import sys
 
 import duckdb
 
+if __package__:
+    from . import build_data_quality as quality_report
+else:
+    import build_data_quality as quality_report
+
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_DIR = ROOT / "data" / "raw"
 DATABASE = ROOT / "data" / "interim" / "zippto.duckdb"
+REPORT = ROOT / "reports" / "data_quality.md"
 STAGES = tuple(ROOT / "sql" / name for name in (
     "01_load_raw.sql", "02_standardize_orders.sql", "03_deduplicate_orders.sql", "04_classify_events.sql",
+    "05_reconcile_refunds.sql", "06_build_analytics.sql",
 ))
 TABLE_COLUMNS = {
     "orders": ("order_id", "customer_id", "store_id", "rider_id", "city", "created_at",
@@ -138,7 +145,8 @@ def validate_standardized(connection, source_orders):
     require(input_count == output_count, "Raw/staging row counts differ; possible row loss or multiplication")
     metrics = {"Input rows": input_count, "Output rows": output_count,
                "Original distinct cities": 0, "Standardised distinct cities": 0,
-               "Corrected city values": 0, "UTC conversions": 0, "Calendar dates changed": 0,
+               "Corrected city values": 0, "Cities with surrounding whitespace": 0,
+               "UTC conversions": 0, "Calendar dates changed": 0,
                "Day/night classifications changed": 0, "Launch-period classifications changed": 0,
                "Unresolved timestamps": 0, "Unmatched stores": 0, "Repeated-ID business-value conflicts": 0}
     rows, business_rows, original_cities, standard_cities = Counter(), Counter(), set(), set()
@@ -159,6 +167,7 @@ def validate_standardized(connection, source_orders):
             original_cities.add(city)
             standard_cities.add(city_standard)
             metrics["Corrected city values"] += city_changed is True
+            metrics["Cities with surrounding whitespace"] += city != city.strip()
             metrics["UTC conversions"] += was_utc is True
             metrics["Unmatched stores"] += store_id not in store_cities
             errors["City mapping mismatches"] += city_standard != store_cities.get(store_id)
@@ -320,7 +329,88 @@ def validate_classification(connection, expected_counts, expected_gmv, quality):
     return counts, amounts, checks["TEST"], genuine, quality
 
 
-def run_pipeline(raw_dir=RAW_DIR, database=DATABASE, stages=STAGES):
+def aggregate_row(result):
+    return dict(zip((column[0] for column in result.description), result.fetchone()))
+
+
+def validate_refunds(connection):
+    m = aggregate_row(connection.execute("SELECT * FROM refund_checks"))
+    problems = ("invalid_ids", "unmatched", "ambiguous", "inconsistent", "cancelled_parents", "test_parents",
+                "over_refunded", "negative_net", "inconsistent_orders", "changed_deliveries")
+    failures = [f"{key}={m[key]}" for key in problems if m[key]]
+    if not (m["refund_events"] == m["link_rows"] == m["distinct_refunds"] == m["linked"] == m["applied_events"]
+            == sum((m["elapsed_distribution"] or {}).values())):
+        failures.append("refund event coverage or join multiplicity")
+    if not (m["delivered_before"] == m["unique_before"] == m["delivered_after"] == m["unique_after"]
+            == m["full_refunds"] + m["partial_refunds"] + m["no_refund"]):
+        failures.append("delivery coverage or refund classification")
+    if (m["source_refund_amount"] != m["total_refunds"]
+            or m["original_gmv"] - m["total_refunds"] != m["total_net_gmv"]):
+        failures.append("financial totals")
+    require(not failures, "Refund reconciliation failed (" + ", ".join(failures) + ")")
+    return m
+
+
+def validate_analytics(connection, refunds):
+    users = {"customer_id": "VARCHAR", "customer_city": "VARCHAR", "signup_date": "DATE",
+             "experiment_group": "VARCHAR", "assigned_at": "DATE"}
+    orders = {"city": "VARCHAR", "order_at_ist": "TIMESTAMP", "experiment_group": "VARCHAR",
+              "gmv": "DECIMAL(18,2)", "discount": "DECIMAL(18,2)", "delivery_fee": "DECIMAL(18,2)",
+              "refund_amount": "DECIMAL(38,2)", "net_gmv": "DECIMAL(38,2)",
+              "assigned_at": "DATE", "night_enabled": "BOOLEAN", "order_date": "DATE",
+              "order_hour": "INTEGER", "hour_band": "VARCHAR", "is_night": "BOOLEAN",
+              "is_post_launch": "BOOLEAN", "week_start": "DATE", "week_number": "INTEGER",
+              "launch_week": "INTEGER", "day_of_week": "INTEGER", "is_weekend": "BOOLEAN",
+              "is_on_time": "BOOLEAN", "delay_minutes": "INTEGER"}
+    for table, expected in (("assigned_users", users), ("orders", orders)):
+        schema = connection.execute(f"DESCRIBE analytics.{table}").fetchall()
+        actual = {row[0]: row[1] for row in schema}
+        require(expected.items() <= actual.items(), f"Missing or mistyped columns in analytics.{table}")
+
+    m = aggregate_row(connection.execute("SELECT * FROM population_checks"))
+    require(m["population_rows"] == m["unique_users"] and not m["invalid_users"] and not m["invalid_dates"],
+            "Invalid experiment population, customer coverage, groups or dates")
+    m.update(aggregate_row(connection.execute("SELECT * FROM analytics_checks")))
+    require(m["joined_rows"] == m["unique_orders"] == refunds["delivered_after"],
+            "Delivered order coverage or join multiplicity changed")
+    issues = ("changed_orders", "invalid_mappings", "invalid_calendar", "invalid_timing",
+              "ineligible_nights", "prelaunch_nights")
+    failures = [f"{key}={m[key]}" for key in issues if m[key]]
+    require(not failures, "Analytics validation failed (" + ", ".join(failures) + ")")
+    require((m["gmv"], m["refunds"], m["net_gmv"]) ==
+            (refunds["original_gmv"], refunds["total_refunds"], refunds["total_net_gmv"]),
+            "Analytics financial totals disagree with refund reconciliation")
+    activity = connection.execute("SELECT * FROM assignment_activity ORDER BY experiment_group").fetchall()
+    promises = connection.execute("""
+        SELECT is_post_launch, hour_band, promised_minutes, count(*) FROM analytics.orders GROUP BY ALL ORDER BY ALL
+    """).fetchall()
+    fees = connection.execute("""
+        SELECT is_post_launch, hour_band, experiment_group, delivery_fee, count(*)
+        FROM analytics.orders GROUP BY ALL ORDER BY ALL
+    """).fetchall()
+    return m, activity, promises, fees
+
+
+def print_analytics(metrics, activity, promises, fees):
+    print("analytics.assigned_users PASS | {unique_users:,} assigned | {late_assignments:,} assigned after launch".format(**metrics))
+    for group, assigned, zero_orders, zero_nights in activity:
+        print(f"  {group} {assigned:,} | zero post-launch deliveries {zero_orders:,} | zero night deliveries {zero_nights:,}")
+    print("analytics.orders PASS | {unique_orders:,} deliveries | {weeks} weeks | {dates} dates "
+          "({first_date} to {last_date})".format(**metrics))
+    print("Pre-launch {pre_orders:,} ({pre_buyers:,} buyers) | post-launch {post_orders:,} ({post_buyers:,} buyers) "
+          "| day {post_day:,} | night {post_night:,}".format(**metrics))
+    print("Night deliveries | ineligible stores {ineligible_nights:,} | pre-launch {prelaunch_nights:,}".format(**metrics))
+    periods = {False: "Pre-launch", True: "Post-launch"}
+    for post, band, minutes, count in promises:
+        print(f"  {periods[post]} {band} promise {minutes} min | {count:,} deliveries")
+    for post, band, group, fee, count in fees:
+        print(f"  {periods[post]} {band} {group} fee INR {fee:,.2f} | {count:,} deliveries")
+    print("Night fee diagnostics | free_delivery charged {charged_free:,} | control waived {free_control:,}".format(**metrics))
+    print("Reconciled INR | GMV {gmv:,.2f} | discounts {discounts:,.2f} | fees {fees:,.2f} | "
+          "refunds {refunds:,.2f} | net GMV {net_gmv:,.2f}".format(**metrics))
+
+
+def run_pipeline(raw_dir=RAW_DIR, database=DATABASE, stages=STAGES, *, report_path=None):
     raw_dir, database = Path(raw_dir).resolve(), Path(database).resolve()
     stages = tuple(Path(stage).resolve() for stage in stages)
     inputs = [raw_dir / f"{table}.csv" for table in TABLE_COLUMNS] + list(stages)
@@ -340,6 +430,11 @@ def run_pipeline(raw_dir=RAW_DIR, database=DATABASE, stages=STAGES):
             summary = validate_raw(connection, sources)
             standardized_summary, business_rows = validate_standardized(connection, sources["orders"])
             deduplicated_summary, classified_summary = validate_deduplicated(connection, sources["orders"], business_rows)
+            refund_summary = validate_refunds(connection)
+            analytics_summary = validate_analytics(connection, refund_summary)
+            if report_path is not None:
+                report = quality_report.build_report(connection, standardized_summary, deduplicated_summary,
+                                                      classified_summary, refund_summary, analytics_summary[0])
             require(before == {path: file_fingerprint(path) for path in inputs}, "Required inputs changed during the load")
             connection.execute("COMMIT")
         except BaseException:
@@ -348,12 +443,17 @@ def run_pipeline(raw_dir=RAW_DIR, database=DATABASE, stages=STAGES):
             raise
     finally:
         connection.close()
-    return summary, standardized_summary, deduplicated_summary, classified_summary
+    if report_path is not None:
+        quality_report.publish(report_path, report)
+    return summary, standardized_summary, deduplicated_summary, classified_summary, refund_summary, analytics_summary
 
 
 def main():
     try:
-        summary, standardized_summary, deduplicated_summary, classified_summary = run_pipeline()
+        summary, standardized_summary, deduplicated_summary, classified_summary, refunds, analytics = run_pipeline(report_path=REPORT)
+    except quality_report.PublicationError:
+        print("Database committed. Could not publish reports/data_quality.md.", file=sys.stderr)
+        return 1
     except ValidationError as error:
         print(f"Pipeline failed: {error}. Pipeline refresh was not committed.", file=sys.stderr)
         return 1
@@ -362,7 +462,7 @@ def main():
         print(f"Pipeline failed ({type(error).__name__}). Check input files and SQL stages; "
               "pipeline refresh was not committed.", file=sys.stderr)
         return 1
-    print("Committed data/interim/zippto.duckdb")
+    print("Committed data/interim/zippto.duckdb and generated reports/data_quality.md")
     print(f"{'Table':30} {'Rows':>10} {'Columns':>8}  Validation")
     for table, count, columns in summary:
         print(f"{table:30} {count:>10,} {columns:>8}  PASS")
@@ -401,6 +501,16 @@ def main():
         print(f"{label} refund checks | wrong sign {issues['refund_sign_issues']:,} | "
               f"nonzero discounts {issues['refund_discounts']:,} | nonzero fees {issues['refund_fees']:,}")
     print(f"Test deliveries with financial anomalies (including excess discounts) {tests['delivered_money_issues']:,}")
+    print("Refund reconciliation PASS | all genuine deliveries | amounts in INR")
+    print("Deliveries {delivered_before:,} -> {delivered_after:,} | unique IDs {unique_before:,} -> {unique_after:,}".format(**refunds))
+    print("Refund events {refund_events:,} | linked {linked:,} | after 16 weeks {after_window:,}".format(**refunds))
+    print("Invalid IDs {invalid_ids:,} | unmatched {unmatched:,} | ambiguous {ambiguous:,} | inconsistent {inconsistent:,}".format(**refunds))
+    print("Full {full_refunds:,} | partial {partial_refunds:,} | none {no_refund:,} | multiple {multiple_refunds:,}".format(**refunds))
+    print("Refunds above GMV {over_refunded:,} | negative net GMV {negative_net:,}".format(**refunds))
+    print("Original GMV {original_gmv:,.2f} | refunds {total_refunds:,.2f} | net GMV {total_net_gmv:,.2f}".format(**refunds))
+    for seconds, count in sorted((refunds["elapsed_distribution"] or {}).items()):
+        print(f"Elapsed {timedelta(seconds=seconds)} | {count:,} refund events")
+    print_analytics(*analytics)
     return 0
 
 
