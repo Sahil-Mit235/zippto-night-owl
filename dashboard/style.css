@@ -130,3 +130,8 @@ body, .stApp, [data-testid="stHeader"] { background:var(--page); color:var(--ink
   .z-brief { font-size:.85rem; }
 }
 @media(max-width:350px){ .z-kpi-grid,.z-exp-grid,.st-key-filter_row {grid-template-columns:1fr;} }
+
+/* Keep dashboard controls below the Streamlit toolbar. */
+.stApp .block-container {
+    padding-top: 4.25rem;
+}
