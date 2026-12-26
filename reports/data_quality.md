@@ -18,13 +18,23 @@ The 16-week study began on 3 August 2026. Midnight delivery launched on 28 Septe
 
 ## Issue register
 
-Affected counts use raw rows unless labelled as events. Repeated-ID rows include every copy. Only the excess copies count as removals. Issues overlap, so use the reconciliation above to track exclusions. Unresolved counts refer to the analytical data.
+### Duplicate events
+
+| Comparison | Raw rows involved | Distinct events | Excess copies removed |
+| --- | ---: | ---: | ---: |
+| All repeated event IDs | 7,404 | 3,702 | 3,702 |
+| Exact copies | 2,266 | 1,133 | 1,133 |
+| Multiple raw versions | 5,138 | 2,569 | 2,569 |
+| Refund subset | 246 | 123 | 123 |
+
+Exact copies match every source field. For IDs with multiple versions, excess counts only the additional versions after collapsing exact copies. Events can appear in both groups. The total includes refunds. The pipeline rejects conflicting business values. After validation, 0 event IDs remain duplicated.
+
+### Other checks
+
+Affected counts use raw rows unless labelled as events. Issues overlap. Unresolved counts refer to the analytical data.
 
 | Issue | Detection method | Affected rows | Corrective action | Unresolved rows | Business impact |
 | --- | --- | ---: | --- | ---: | --- |
-| Exact duplicates | All source fields identical | 1,133 | Keep one copy | 0 | Prevents double counting |
-| Additional representations | Different raw rows, same standardised event | 2,569 | Group on all business fields | 0 | Removes residual duplication |
-| Repeated event IDs | 3,702 IDs with multiple copies | 7,404 | Reject conflicts and retain source counts | 0 | Prevents inflated event totals |
 | City variants | Compare with store city. 20,665 rows have extra spaces | 102,359 | Use the store city | 0 | Consistent city totals |
 | Mixed clocks | UTC marker on legacy POS | 102,224 | Convert UTC to IST | 0 | Aligns order placement times |
 | Calendar date | Written date differs from IST | 10,423 | Use the IST date | 0 | Correct day and week |
@@ -38,18 +48,53 @@ Affected counts use raw rows unless labelled as events. Repeated-ID rows include
 | Missing duration | Blank minutes, including 0 delivered rows | 18,921 | Require valid minutes on genuine deliveries | 0 | Protects on-time measurement |
 | Missing promo code | Empty or whitespace-only code | 280,899 | Flag blanks with a positive discount | 0 | Preserves observed discounts |
 | Negative refunds | Genuine refunds with negative GMV | 10,005 events | Subtract the amount from the original order | 0 | Avoids counting refunds as orders |
-| Duplicate refunds | 10,128 raw rows for 10,005 refund IDs | 123 | Deduplicate before linking | 0 | Prevents double subtraction |
 | Refund matching | Check parent, attributes, time and amount | 10,005 events | Strip only the final -R to match a delivery | 0 | Reconciles gross and net GMV |
 | Late refunds | Refund after study end | 36 events | Retain against the original order | 0 | Avoids overstated net GMV |
 | Refund timing | Day/night band differs at refund time | 4,303 events | Classify by placement | 0 | Preserves day and night attribution |
 
-Of the final deliveries, 259,991 have blank promo codes. Only blanks paired with a positive discount count as unresolved for promotion attribution.
+## Delivery patterns across all weeks
+
+| Shared assignment | Overlapping pairs | Distinct deliveries involved | Cross-store pairs | Same-second pairs | Same second across stores |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Same rider | 36,850 | 64,324 | 31,066 | 36 | 34 |
+| Same customer | 364 | 727 | 295 | 0 | 0 |
+
+The inferred window includes placement and excludes the estimated end time (placement plus recorded delivery minutes). Each overlapping pair counts once, including across midnight. Windows touching only at an endpoint are excluded. Overlap alone does not invalidate an order.
+
+| Timing check | Count |
+| --- | ---: |
+| Rider-days with at least 20 hours between first and last placement on the same IST date | 9,465 |
+| Orders before the registration date | 0 |
+| Orders on the registration date | 6 |
+| Placements from 04:00 to 05:00 IST | 0 |
+| Placements from 05:00 to 06:00 IST | 0 |
+
+Dispatch timestamps, routes and shift records are unavailable. Spans and overlaps cannot establish hours worked or rider capacity. Date-only signups cannot establish the sequence within a day. Empty hours alone cannot distinguish closure from missing coverage.
+
+## Promotions on genuine deliveries
+
+| Code | Deliveries | Outside half a paisa | Different after rounding | Benchmark less recorded (₹) |
+| --- | ---: | ---: | ---: | ---: |
+| NIGHT15 | 5,317 | 0 | 109 | 1.09 |
+| SAVE15 | 51,673 | 0 | 767 | 7.67 |
+| Total | 56,990 | 0 | 876 | 8.76 |
+
+The screening benchmark is 15% of GMV capped at ₹75. The tolerance applies before rounding. The last two columns use half-up rounding to paise. The promotion rules are undocumented, so recorded discounts are retained. Another 259,991 deliveries have blank codes, including 0 with a positive discount.
 
 ## Refund attribution
 
 Of the delivered orders, 66 had full refunds, 9,939 had partial refunds and 306,976 had none. The link checks found 0 unmatched, 0 ambiguous and 0 inconsistent events.
 
+Every linked refund had the same delay from placement (6:00:00, h:mm:ss).
+
 Using refund time in place of order time would change the date for 3,845 linked events, the day/night band for 4,303 and the launch period for 33. These counts overlap.
+
+| Placement period | Above discounted goods | Excess (₹) | Above inferred checkout | Excess (₹) |
+| --- | ---: | ---: | ---: | ---: |
+| All weeks | 275 | 8,471.56 | 196 | 4,947.26 |
+| Since launch | 174 | 5,604.67 | 127 | 3,372.10 |
+
+Discounted goods equal GMV less discount. Inferred checkout adds the delivery fee. Each comparison counts deliveries whose linked refunds exceed that amount and sums only the excess. The groups overlap. Promotion funding and payment settlement are unknown, so these gaps cannot establish cash overpayments.
 
 ## Financial impact
 

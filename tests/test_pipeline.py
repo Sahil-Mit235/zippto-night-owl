@@ -99,7 +99,67 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(impacts["Excess refunded amount (positive magnitude)"], Decimal("20.15"))
         self.assertEqual(self.query("SELECT source_row_count, refund_count, net_gmv FROM analytics.orders"),
                          [(3, 1, Decimal("80.10"))])
-        self.assertIn("2 IDs with multiple copies | 5 |", self.report.read_text(encoding="utf-8"))
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("| All repeated event IDs | 5 | 2 | 3 |", report)
+        self.assertIn("| Exact copies | 4 | 2 | 2 |", report)
+        self.assertIn("| Multiple raw versions | 3 | 1 | 1 |", report)
+        self.assertIn("| Refund subset | 2 | 1 | 1 |", report)
+
+    def test_overlapping_deliveries_across_midnight_and_touching_endpoints(self):
+        self.tables["stores"].append(["PRIVATE_OTHER", "Mumbai", "True"])
+        self.tables["customers"][0][2] = "2026-09-27"
+        # A overlaps B and C across midnight. E starts exactly as A ends.
+        # D touches the ends of B, C and E without overlapping any of them.
+        self.load(order("A", "2026-09-27 23:55:00", delivered_minutes="8"),
+                  order("B", delivered_minutes="5"),
+                  order("C", customer_id="PRIVATE_IDLE", store_id="PRIVATE_OTHER", delivered_minutes="5"),
+                  order("E", "2026-09-28 00:03:00", delivered_minutes="2"),
+                  order("D", "2026-09-28 00:05:00"),
+                  order("F", "2026-09-28 20:00:00"))
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("| Same rider | 5 | 4 | 3 | 1 | 1 |", report)
+        self.assertIn("| Same customer | 2 | 3 | 0 | 0 | 0 |", report)
+        self.assertIn("on the same IST date | 1 |", report)
+        self.assertIn("Orders before the registration date | 0 |", report)
+        self.assertIn("Orders on the registration date | 1 |", report)
+        self.assertIn("04:00 to 05:00 IST | 0 |", report)
+        self.assertIn("05:00 to 06:00 IST | 0 |", report)
+
+    def test_delivery_before_registration_fails_before_reporting(self):
+        self.tables["customers"][0][2] = "2026-09-28"
+        with self.assertRaisesRegex(pipeline.ValidationError, "invalid_mappings"):
+            self.load(order(when="2026-09-27 23:55:00"))
+        self.assertFalse(self.report.exists())
+
+    def test_refund_excess_uses_strict_thresholds_and_placement_period(self):
+        rows = []
+        for key, when, fee, amount in [
+            ("before", "2026-09-27 23:45:00", "5", "-86"),
+            ("checkout", "2026-09-28 00:01:00", "5", "-85"),
+            ("goods", "2026-09-28 00:02:00", "5", "-80"),
+            ("full", "2026-09-28 00:03:00", "0", "-100"),
+        ]:
+            parent = order(key, when, gmv="100", discount="20", delivery_fee=fee)
+            rows.extend([parent, refund(parent, amount)])
+        self.load(*rows)
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("| All weeks | 3 | 31.00 | 2 | 21.00 |", report)
+        self.assertIn("| Since launch | 2 | 25.00 | 1 | 20.00 |", report)
+        self.assertIn("Refund delays ranged", report)
+
+    def test_promotion_rounding_and_uniform_refund_delay(self):
+        first = order("first", gmv="100.30", promo_code="NIGHT15", discount="15.04")
+        self.load(first, first, refund(first),
+                  order("second", gmv="600", promo_code="SAVE15", discount="75"),
+                  order("third", gmv="100", promo_code="PRIVATE_CODE", discount="10"),
+                  order("excluded", is_test="True", promo_code="SAVE15"),
+                  order("blank"))
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("| NIGHT15 | 1 | 0 | 1 | 0.01 |", report)
+        self.assertIn("| SAVE15 | 1 | 0 | 0 | 0.00 |", report)
+        self.assertIn("| Total | 3 | 1 | 2 | 5.01 |", report)
+        self.assertNotIn("PRIVATE_CODE", report)
+        self.assertIn("same delay from placement (6:00:00", report)
 
     def test_conflicting_duplicates_and_blank_keys_are_rejected(self):
         for change in ({"gmv": "91"}, {"status": "CANCELLED"}, {"customer_id": "PRIVATE_IDLE"}):

@@ -9,8 +9,8 @@ All source fields are loaded as VARCHAR, including identifiers, empty strings, c
 - 340,249 raw order rows contain 1,133 exact duplicate excess rows and 3,702 repeated-ID excess rows (overlapping measures). Repeated IDs have 0 status conflicts and 0 financial-value conflicts.
 - Discount exceeds positive GMV in 171 raw rows across 168 distinct nonblank order IDs: 171 test rows, 0 non-test rows and 0 rows with other or missing test flags.
 - 917 rows reference missing customers; 917 are marked as test orders.
-- Orders contain 13 raw city spellings and 102,224 explicitly UTC-marked timestamps. City mapping and timestamp semantics require review.
-- 10,128 refund rows use 10,005 distinct nonblank identifiers: 0 rows link directly to delivered raw IDs, while 10,128 link under the suffix-removal hypothesis. The candidate linkage rule remains unapproved.
+- Orders contain 13 raw city spellings and 102,224 explicitly UTC-marked timestamps. [Stage 02](../sql/02_standardize_orders.sql) uses store cities, treats app times as IST and converts UTC to IST.
+- 10,128 refund rows use 10,005 distinct nonblank identifiers: 0 rows link directly to delivered raw IDs, while 10,128 have a candidate parent after removing the terminal `-R`.
 - Under the stated timezone assumption, 1,547 repeated-ID timestamp differences resolve to one instant; 0 remain conflicting and 0 remain unresolved.
 
 ## Source definitions
@@ -170,7 +170,7 @@ These are source definitions, not calculated results. The dataset README describ
 | DELIVERED | 1053 | 2106 | 1053 | 3477 | 3477 |
 | REFUNDED | 42 | 84 | 42 | 123 | 123 |
 
-Exact duplicate excess is 1,133 rows beyond one copy of each complete raw row. Repeated nonblank order-ID excess is 3,702 rows beyond one row per raw ID: 1,133 exact repetitions and 2,569 additional distinct raw versions. These measures overlap and must not be added together or treated as approved deletion counts.
+Exact duplicate excess is 1,133 rows beyond one copy of each complete raw row. Repeated nonblank order-ID excess is 3,702 rows beyond one row per raw ID: 1,133 exact repetitions and 2,569 additional distinct raw versions. The repeated-ID total already includes exact copies. [Stage 03](../sql/03_deduplicate_orders.sql) checks that standardised business fields agree before deduplication.
 
 There are 10,005 distinct nonblank refund identifiers; 0 are also used by non-refund statuses. Repetitions within refund identifiers contribute 123 rows to repeated-ID excess. Candidate parent/refund links are separate from raw-ID repetition.
 
@@ -276,7 +276,7 @@ Test/non-test means the exact raw flag True/False. Zero-count rows retain observ
 
 ## Refund linkage
 
-Refunds are identified by raw status REFUNDED; negative GMV is checked separately. Exact linkage uses unchanged, nonblank order IDs. A separate suffix-removal hypothesis is tested below using a derived key, without replacing the original identifier. Delivered rows are grouped only for diagnostic joins; no source rows are changed.
+Refunds are identified by raw status REFUNDED; negative GMV is checked separately. Exact linkage uses unchanged, nonblank order IDs. A separate suffix-based match is tested below using a derived key, without replacing the original identifier. Delivered rows are grouped only for diagnostic joins; no source rows are changed.
 
 ### Refund identification
 
@@ -307,7 +307,7 @@ Refunds are identified by raw status REFUNDED; negative GMV is checked separatel
 | --- | --- |
 | -R | 10128 |
 
-Candidate linkage removes only the observed terminal `-R` suffix; other suffixes are not linked. This is a profiling hypothesis suggested by the observed suffix, not an approved cleaning rule. Exact matches and candidate matches must not be conflated.
+This diagnostic removes only the terminal `-R` suffix to identify candidate parents. [Stage 05](../sql/05_reconcile_refunds.sql) validates each match against a genuine delivery after deduplication and test exclusion.
 
 ### Candidate refund links
 
@@ -333,7 +333,7 @@ Candidate linkage removes only the observed terminal `-R` suffix; other suffixes
 | city | 10077 | 4892 | 51 |
 | created_at | 10080 | 10080 | 48 |
 
-Amount checks require a single raw parent GMV value across candidate delivered versions. Attribute checks compare only attributes constant across those versions; ambiguity is reported separately. Counts include duplicate refund rows. Refund timestamps may represent refund events rather than order placement; their differences need semantic review.
+Amount checks require a single raw parent GMV value across candidate delivered versions. Attribute checks compare only attributes constant across those versions; ambiguity is reported separately. Counts include duplicate refund rows. The pipeline retains refund times and attributes refunds to the original placement.
 
 ## Timestamp diagnostics (conditional on source semantics)
 
@@ -538,7 +538,7 @@ The checks below are screening rules, not automatic exclusions. Negative refund 
 | Unknown or missing test flag | 0 | 0 | 0 | 0 |
 | Unknown or missing order status | 0 | 0 | 0 | 0 |
 
-Repeated order IDs must be interpreted alongside refund links and exact duplicates. The candidate refund suffix rule and city variants need approved mappings, and naive timestamp semantics need confirmation before IST conversion. Delivery-fee effects, contribution margins and experiment outcomes are outside this raw profile.
+These diagnostics read the raw files independently. See the [data quality report](data_quality.md) for the implemented cleaning decisions, event reconciliation and operational limitations.
 
 ## Reproducibility and validation
 

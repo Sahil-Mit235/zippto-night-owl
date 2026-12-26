@@ -118,6 +118,20 @@ class AnalysisTests(unittest.TestCase):
         self.assertAlmostEqual(dict(answers["Q06"][2])["Night"], -984.50 / 3)
         self.assertEqual(answers["Q07"][2], [("Mumbai", -141.5)])
 
+    def test_mechanical_pricing_only_charges_waived_night_deliveries(self):
+        # One waived night delivery is fully refunded. The other two already paid fees.
+        next(row for row in self.tables["orders"] if row[0] == "PRIVATE_4")[10] = "0"
+        self.build()
+        text = read_reports(self.root)[0]
+        self.assertIn("₹25.00 on night deliveries with a waived fee (1 in total)", text)
+        self.assertIn("add **₹25.00**", text)
+        self.assertIn("from -₹984.50 to **-₹959.50**", text)
+        self.assertIn("does not estimate customer demand", text)
+        self.assertEqual(self.query("""
+            SELECT contribution_margin FROM analytics.profitability
+            WHERE is_post_launch AND breakdown='band' AND hour_band='Night'
+        """), [(Decimal("-984.50"),)])
+
     def test_break_even_and_nonpositive_contribution(self):
         self.build()
         sql = "SELECT city, required_orders, demand_gap FROM analytics.night_break_even ORDER BY city NULLS LAST"

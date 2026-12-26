@@ -293,7 +293,8 @@ def build_report(raw_dir=RAW):
     lines.extend([f"Exact duplicate excess is {exact_excess:,} rows beyond one copy of each complete raw row. "
                   f"Repeated nonblank order-ID excess is {repeated_excess:,} rows beyond one row per raw ID: "
                   f"{exact_nonblank_excess:,} exact repetitions and {variant_excess:,} additional distinct raw versions. "
-                  "These measures overlap and must not be added together or treated as approved deletion counts.", "",
+                  "The repeated-ID total already includes exact copies. "
+                  "[Stage 03](../sql/03_deduplicate_orders.sql) checks that standardised business fields agree before deduplication.", "",
                   f"There are {refund_ids:,} distinct nonblank refund identifiers; {shared_refund_ids:,} are also used "
                   f"by non-refund statuses. Repetitions within refund identifiers contribute {refund_excess:,} rows "
                   "to repeated-ID excess. Candidate parent/refund links are separate from raw-ID repetition.", ""])
@@ -379,7 +380,7 @@ def build_report(raw_dir=RAW):
 
     lines.extend(["## Refund linkage", "",
                   "Refunds are identified by raw status REFUNDED; negative GMV is checked separately. "
-                  "Exact linkage uses unchanged, nonblank order IDs. A separate suffix-removal hypothesis is "
+                  "Exact linkage uses unchanged, nonblank order IDs. A separate suffix-based match is "
                   "tested below using a derived key, without replacing the original identifier. Delivered "
                   "rows are grouped only for diagnostic joins; no source rows are changed.", ""])
     query("Refund identification", ["Measure", "Rows"], f"""
@@ -415,9 +416,9 @@ def build_report(raw_dir=RAW):
             count(DISTINCT created_at) AS created_at_versions, count(DISTINCT gmv) AS amount_versions,
             min(try_cast(gmv AS DOUBLE)) AS gmv
         FROM exact_groups WHERE status = 'DELIVERED' GROUP BY order_id""")
-    lines.extend(["Candidate linkage removes only the observed terminal `-R` suffix; other suffixes are not linked. "
-                  "This is a profiling hypothesis suggested by the observed suffix, not an approved cleaning "
-                  "rule. Exact matches and candidate matches must not be conflated.", ""])
+    lines.extend(["This diagnostic removes only the terminal `-R` suffix to identify candidate parents. "
+                  "[Stage 05](../sql/05_reconcile_refunds.sql) validates each match against a genuine delivery "
+                  "after deduplication and test exclusion.", ""])
     candidate_links = query("Candidate refund links", ["Distinct delivered versions sharing candidate ID", "Refund rows"], """
         SELECT CASE WHEN d.order_id IS NULL THEN 'None' WHEN d.versions = 1 THEN 'One' ELSE 'Multiple' END AS matches,
             count(*) FROM refund_candidates r LEFT JOIN delivered_links d ON r.candidate_order_id = d.order_id
@@ -447,8 +448,8 @@ def build_report(raw_dir=RAW):
     table("Candidate refund attribute comparison", ["Attribute", "Refund rows with unambiguous parent attribute", "Exact-string mismatches", "Ambiguous parent attribute"], attribute_rows)
     lines.extend(["Amount checks require a single raw parent GMV value across candidate delivered versions. "
                   "Attribute checks compare only attributes constant across those versions; ambiguity is "
-                  "reported separately. Counts include duplicate refund rows. Refund timestamps may represent "
-                  "refund events rather than order placement; their differences need semantic review.", ""])
+                  "reported separately. Counts include duplicate refund rows. The pipeline retains refund times "
+                  "and attributes refunds to the original placement.", ""])
 
     lines.extend(["## Timestamp diagnostics (conditional on source semantics)", "",
                   "Assumption: unmarked app timestamps represent IST; Z-marked legacy_pos timestamps represent UTC. "
@@ -615,10 +616,9 @@ def build_report(raw_dir=RAW):
                                for status in status_names}, "Discount screening and breakdown disagree")
         issues.append((label, sum(counts.values()), *(counts[status] for status in status_names)))
     table("Screening counts (may overlap)", ["Check", "Total rows", *status_names], issues)
-    lines.extend(["Repeated order IDs must be interpreted alongside refund links and exact duplicates. "
-                  "The candidate refund suffix rule and city variants need approved mappings, and naive timestamp semantics need confirmation "
-                  "before IST conversion. Delivery-fee effects, contribution margins and experiment outcomes "
-                  "are outside this raw profile.", "", "## Reproducibility and validation", "",
+    lines.extend(["These diagnostics read the raw files independently. See the [data quality report](data_quality.md) "
+                  "for the implemented cleaning decisions, event reconciliation and operational limitations.",
+                  "", "## Reproducibility and validation", "",
                   "Run from the project root: `.venv\\Scripts\\python.exe scripts\\profile_data.py`.", "",
                   f"- DuckDB version: {duckdb.__version__}.",
                   "- Standard-library CSV scans independently validate every file's row count, field widths, "
@@ -640,11 +640,10 @@ def build_report(raw_dir=RAW):
         f"{sum(row[2] for row in missing_customers if row[1] == 'True'):,} are marked as test orders.",
         f"- Orders contain {len(cities):,} raw city spellings and "
         f"{sum(row[3] for row in timestamp_rows if row[2] == 'Explicit UTC'):,} explicitly UTC-marked timestamps. "
-        "City mapping and timestamp semantics require review.",
+        "[Stage 02](../sql/02_standardize_orders.sql) uses store cities, treats app times as IST and converts UTC to IST.",
         f"- {statuses.get('REFUNDED', 0):,} refund rows use {refund_ids:,} distinct nonblank identifiers: "
         f"{sum(row[2] for row in refund_links if row[0] != 'None'):,} rows link directly to delivered raw IDs, "
-        f"while {sum(row[1] for row in candidate_links if row[0] != 'None'):,} link under the suffix-removal hypothesis. "
-        "The candidate linkage rule remains unapproved.",
+        f"while {sum(row[1] for row in candidate_links if row[0] != 'None'):,} have a candidate parent after removing the terminal `-R`.",
         f"- Under the stated timezone assumption, {time_counts[2]:,} repeated-ID timestamp differences resolve "
         f"to one instant; {time_counts[3]:,} remain conflicting and {time_counts[4]:,} remain unresolved.", ""]
     require(inputs == {path.name: fingerprint(path) for path in raw_dir.iterdir() if path.is_file()},

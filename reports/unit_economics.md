@@ -75,9 +75,17 @@ Divide fixed cost by observed variable contribution per order and round up to a 
 
 The network target holds the observed city mix constant. City targets hold each city's own economics constant. The targets assume unchanged fees, baskets, costs and capacity.
 
+## Mechanical pricing sensitivity
+
+Collecting ₹25.00 on night deliveries with a waived fee (15,754 in total) would add **₹393,850.00** to contribution. Night contribution would move from -₹631,513.43 to **-₹237,663.43**.
+
+This hypothetical accounting scenario holds order quantities, baskets, discounts and costs constant. It does not estimate customer demand after a pricing change.
+
 ## Refund-adjusted sensitivity
 
-This scenario applies the goods margin to (net GMV − original discount) and keeps the fee and all costs unchanged. It assumes no discount or delivery fee reversal. The official answers use original GMV.
+This scenario deducts the full original discount from net GMV, even on refunded orders, before applying the goods margin. Delivery fees and costs stay unchanged. Official contribution uses original GMV.
+
+Recorded refunds exceeded GMV less discount on 174 post-launch deliveries by ₹5,604.67 in total. Promotion funding and actual refund settlement are unknown. These differences cannot establish how much cash customers received.
 
 | Band | Official contribution | Adjusted revenue | Adjusted contribution | Adjusted per order |
 | --- | --- | --- | --- | --- |
@@ -186,4 +194,4 @@ Q05 uses each delivery's own promise. This comparison uses a common ten-minute t
 
 ## Interpretation limits
 
-The calendar assumes every enabled store operated every night. The costing model has no store-specific closures or capacity changes. The analysis attributes recorded refunds to placement and cannot capture unobserved future refunds. Differences by city, hour and assignment are descriptive.
+The calendar assumes every enabled store operated every night. The costing model has no store-specific closures or capacity changes. The analysis attributes recorded refunds to placement and cannot capture unobserved future refunds. Differences by city, hour and assignment are descriptive. Rider records lack dispatch timestamps, routes and shifts. Overlapping delivery windows cannot establish spare capacity or whether riders could handle the break-even volume.

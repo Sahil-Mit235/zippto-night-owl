@@ -215,6 +215,10 @@ class SyntheticReportTests(unittest.TestCase):
             assert_private(self, first, identifiers)
             self.assertNotIn(temporary, first)
             self.assertIn("Timestamp diagnostics", first)
+        for link in ("../sql/02_standardize_orders.sql", "../sql/03_deduplicate_orders.sql",
+                     "../sql/05_reconcile_refunds.sql", "data_quality.md"):
+            self.assertIn(f"]({link})", first)
+        self.assertNotIn("unapproved", first)
 
 
 @unittest.skipUnless(os.environ.get("ZIPPTO_PROFILE_INTEGRATION") == "1", "Private-data integration checks are opt-in")

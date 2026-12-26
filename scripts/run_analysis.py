@@ -12,10 +12,10 @@ import sys
 import duckdb
 
 if __package__:
-    from .build_data_quality import PublicationError, publish
+    from .build_data_quality import PublicationError, publish, refund_excess
     from .run_pipeline import DATABASE, RAW_DIR, ROOT, ValidationError, file_fingerprint, require
 else:
-    from build_data_quality import PublicationError, publish
+    from build_data_quality import PublicationError, publish, refund_excess
     from run_pipeline import DATABASE, RAW_DIR, ROOT, ValidationError, file_fingerprint, require
 
 
@@ -181,6 +181,15 @@ def economics_report(db, costs, fixed):
     network = next(r for r in rows if r["breakdown"] == "network")
     bands = [r for r in rows if r["breakdown"] == "band"]
     cities = [r for r in rows if r["breakdown"] == "city_band"]
+    above_goods, goods_gap, _, _ = refund_excess(db, post_launch=True)
+    # The band total already includes idle costs. Only zero-fee deliveries change.
+    night_cm = next((r["contribution_margin"] for r in bands if r["hour_band"] == "Night"), Decimal(0))
+    waived = db.execute("""
+        SELECT count(*) FROM analytics.orders
+        WHERE is_post_launch AND is_night AND delivery_fee = 0
+    """).fetchone()[0]
+    scenario_fee = Decimal("25")
+    additional_fees = waived * scenario_fee
     hours = records(db, """
         SELECT coalesce(h.hour, p.order_hour) AS hour, coalesce(orders, 0) AS orders,
                coalesce(gmv, 0) AS gmv, coalesce(net_revenue, 0) AS net_revenue,
@@ -250,9 +259,18 @@ def economics_report(db, costs, fixed):
         "A nonpositive or unobserved variable contribution makes the target undefined.",
         "The network target holds the observed city mix constant. City targets hold each city's own economics constant. "
         "The targets assume unchanged fees, baskets, costs and capacity.",
+        "## Mechanical pricing sensitivity",
+        f"Collecting {money(scenario_fee)} on night deliveries with a waived fee ({waived:,} in total) "
+        f"would add **{money(additional_fees)}** to contribution. Night contribution would move from "
+        f"{money(night_cm)} to **{money(night_cm + additional_fees)}**.",
+        "This hypothetical accounting scenario holds order quantities, baskets, discounts and costs constant. "
+        "It does not estimate customer demand after a pricing change.",
         "## Refund-adjusted sensitivity",
-        "This scenario applies the goods margin to (net GMV − original discount) and keeps the fee and all costs unchanged. "
-        "It assumes no discount or delivery fee reversal. The official answers use original GMV.",
+        "This scenario deducts the full original discount from net GMV, even on refunded orders, before applying "
+        "the goods margin. Delivery fees and costs stay unchanged. Official contribution uses original GMV.",
+        f"Recorded refunds exceeded GMV less discount on {above_goods:,} post-launch deliveries "
+        f"by {money(goods_gap)} in total. Promotion funding and actual refund settlement are unknown. "
+        "These differences cannot establish how much cash customers received.",
         table(["Band", "Official contribution", "Adjusted revenue", "Adjusted contribution", "Adjusted per order"],
               [(r["hour_band"] or "Network", *(number(r[k]) for k in
                  ("contribution_margin", "adjusted_revenue", "adjusted_margin", "adjusted_per_order")))
@@ -273,7 +291,9 @@ def economics_report(db, costs, fixed):
         "## Interpretation limits",
         "The calendar assumes every enabled store operated every night. The costing model has no store-specific closures "
         "or capacity changes. The analysis attributes recorded refunds to placement and cannot capture unobserved future refunds. "
-        "Differences by city, hour and assignment are descriptive.",
+        "Differences by city, hour and assignment are descriptive. Rider records lack dispatch timestamps, "
+        "routes and shifts. Overlapping delivery windows cannot establish spare capacity or whether "
+        "riders could handle the break-even volume.",
     ])
     return "\n\n".join(lines) + "\n"
 
