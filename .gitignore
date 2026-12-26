@@ -93,6 +93,7 @@ logs/
 *.tde
 *.twb
 *.twbx
+*.twbr
 /tableau/private/
 /tableau/drafts/
 
