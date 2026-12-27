@@ -1,4 +1,6 @@
-# Zippto Night Owl
+# Zippto Night Owl dashboard
+
+[Open the live dashboard](https://zippto-night-owl-igk9deukumw8qgqtjgkyr.streamlit.app/) · [Project overview](../README.md)
 
 The Streamlit dashboard covers the first eight launch weeks, 28 September–22 November 2026 (IST). It runs entirely on reviewed CSVs in `reports/aggregates/`. No database, private records or credentials are needed.
 
@@ -37,7 +39,7 @@ python -m unittest discover -s tests -p "test_streamlit_dashboard.py"
 python -m unittest discover -s tests -p "test_dashboard_theme.py"
 ```
 
-For the full suite including independent SQL and buyer-count checks, use PowerShell with the project dependencies and local analytical database available.
+For the dashboard suite including independent SQL and buyer-count checks, use PowerShell with the project dependencies and local analytical database available.
 
 ```powershell
 $env:ZIPPTO_DASHBOARD_INTEGRATION = "1"
@@ -46,4 +48,14 @@ python -m unittest discover -s tests -p "test_*dashboard*.py"
 
 ## Streamlit Community Cloud
 
-After publication approval, include `dashboard/` (including `style.css` and `presentation.py`), `.streamlit/config.toml` and the five reviewed CSVs under `reports/aggregates/`. Select `dashboard/app.py` as the entry point and Python 3.14 to match local testing. Check the deployment logs for the versions in `dashboard/requirements.txt` and verify all three benchmark selections, Reset and the CSV download on desktop and mobile. Keep private inputs and local databases outside the deployment.
+The live app uses `dashboard/app.py` and the dependencies in `dashboard/requirements.txt`. It reads five aggregate CSVs from `reports/aggregates/`. The separate [forecast](../reports/night_forecast.md) uses its own output file.
+
+To check a deployment, open the public link in a signed-out browser. In **Overview**, compare these selections, then test both themes, Reset and a CSV download.
+
+| City | Hour band | Launch week | Experiment group | Orders | Contribution per order |
+| --- | --- | --- | --- | ---: | ---: |
+| All cities | Night | All weeks | All groups | 29,343 | −₹21.52 |
+| All cities | All bands | All weeks | All groups | 173,726 | ₹77.13 |
+| Hyderabad | Night | Week 8 | Free delivery | 298 | −₹74.70 |
+
+The Experiment tab should retain all 42,000 assignments under every selection. Keep raw records, local databases and credentials outside the deployment.
